@@ -9,11 +9,19 @@ app = Flask(__name__)
 
 # ── Configuration ────────────────────────────────────────────────────────────
 IS_PRODUCTION = os.environ.get("FLASK_ENV") == "production"
+IS_VERCEL = os.environ.get("VERCEL") == "1"  # Vercel sets this automatically
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 
-# Database: prefer DATABASE_URL env var (PostgreSQL on Render/Supabase),
-# fall back to local SQLite for development
-database_url = os.environ.get("DATABASE_URL", f"sqlite:///{os.path.join(BASE_DIR, 'todos.db')}")
+# Database: prefer DATABASE_URL env var (PostgreSQL on Supabase/Render),
+# On Vercel (serverless) SQLite must use /tmp (the only writable dir),
+# fall back to local SQLite for development.
+if os.environ.get("DATABASE_URL"):
+    database_url = os.environ.get("DATABASE_URL")
+elif IS_VERCEL:
+    # /tmp is the only writable path on Vercel serverless
+    database_url = "sqlite:////tmp/todos.db"
+else:
+    database_url = f"sqlite:///{os.path.join(BASE_DIR, 'todos.db')}"
 # Render sets postgres:// but SQLAlchemy needs postgresql://
 if database_url.startswith("postgres://"):
     database_url = database_url.replace("postgres://", "postgresql://", 1)
@@ -28,8 +36,11 @@ VAPID_PUBLIC_KEY = os.environ.get("VAPID_PUBLIC_KEY", "")
 # ── Init DB ──────────────────────────────────────────────────────────────────
 init_db(app)
 
-# ── Start notification scheduler (skip in debug reloader child process) ──────
-if not app.debug or os.environ.get("WERKZEUG_RUN_MAIN") == "true":
+# ── Start notification scheduler ─────────────────────────────────────────────
+# APScheduler uses background threads — incompatible with Vercel (serverless).
+# On Vercel, notifications are triggered by the /cron/notify HTTP endpoint
+# (called by Vercel Cron Jobs). On traditional servers, the scheduler runs.
+if not IS_VERCEL and (not app.debug or os.environ.get("WERKZEUG_RUN_MAIN") == "true"):
     try:
         from notifications import init_scheduler
         init_scheduler(app)
@@ -261,9 +272,34 @@ def push_test():
         return jsonify({"error": "Push not configured"}), 503
     try:
         from notifications import broadcast_push
-        broadcast_push(app, "✦ TaskFlow", "Push notifications are working! 🎉")
+        broadcast_push(app, "\u2726 TaskFlow", "Push notifications are working! \U0001f389")
         return jsonify({"message": "Test notification sent"})
     except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# VERCEL CRON ENDPOINT (replaces APScheduler on serverless)
+# Configure in vercel.json crons to call POST /cron/notify every hour
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@app.route("/cron/notify", methods=["GET", "POST"])
+def cron_notify():
+    """Called by Vercel Cron Jobs (or any scheduler) to send due-task notifications."""
+    # Basic security: require a secret token to prevent public abuse
+    cron_secret = os.environ.get("CRON_SECRET", "")
+    auth_header = request.headers.get("Authorization", "")
+    token_param = request.args.get("token", "")
+
+    if cron_secret and auth_header != f"Bearer {cron_secret}" and token_param != cron_secret:
+        return jsonify({"error": "Unauthorized"}), 401
+
+    try:
+        from notifications import check_and_notify
+        check_and_notify(app)
+        return jsonify({"message": "Notifications checked and sent"})
+    except Exception as e:
+        app.logger.error(f"Cron notify error: {e}")
         return jsonify({"error": str(e)}), 500
 
 
