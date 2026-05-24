@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TaskFlow — Smart Todo Manager</title>
+  <meta name="description" content="A modern, feature-rich todo manager with priorities, due dates, categories, and powerful search and filtering." />
+  <meta name="theme-color" content="#786eff" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="TaskFlow" />
+  <link rel="manifest" href="{{ url_for('static', filename='manifest.json') }}" />
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/icon-192.png') }}" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+</head>
+<body data-vapid-key="{{ vapid_public_key }}">
+
+  <!-- ===== HEADER ===== -->
+  <header class="header">
+    <div class="header-inner">
+      <div class="logo">
+        <span class="logo-icon">✦</span>
+        <span class="logo-text">TaskFlow</span>
+      </div>
+      <div class="header-stats">
+        <div class="stat-pill">
+          <span class="stat-value">{{ stats.active }}</span>
+          <span class="stat-label">Active</span>
+        </div>
+        <div class="stat-pill stat-pill--success">
+          <span class="stat-value">{{ stats.completed }}</span>
+          <span class="stat-label">Done</span>
+        </div>
+        {% if stats.overdue > 0 %}
+        <div class="stat-pill stat-pill--danger">
+          <span class="stat-value">{{ stats.overdue }}</span>
+          <span class="stat-label">Overdue</span>
+        </div>
+        {% endif %}
+      </div>
+      <div class="header-actions">
+        <button class="icon-btn notify-btn" id="notifyBtn" onclick="toggleNotifications()" title="Enable notifications">
+          🔔
+        </button>
+        <button class="btn btn--primary" id="openModalBtn" onclick="openModal()">
+          <span class="btn-icon">+</span> New Task
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ===== MAIN ===== -->
+  <main class="main">
+
+    <!-- Search & Filters -->
+    <section class="filters-section">
+      <form method="GET" action="/" id="filterForm" class="filters-bar">
+        <div class="search-wrapper">
+          <span class="search-icon">🔍</span>
+          <input
+            type="text"
+            name="search"
+            id="searchInput"
+            class="search-input"
+            placeholder="Search tasks..."
+            value="{{ search }}"
+            autocomplete="off"
+          />
+          {% if search %}
+          <a href="/" class="search-clear">✕</a>
+          {% endif %}
+        </div>
+
+        <div class="filter-row">
+          <!-- Status -->
+          <div class="filter-group">
+            <label class="filter-label">Status</label>
+            <div class="filter-tabs" id="statusTabs">
+              <button type="submit" name="status" value="all" class="filter-tab {% if status == 'all' %}active{% endif %}">All</button>
+              <button type="submit" name="status" value="active" class="filter-tab {% if status == 'active' %}active{% endif %}">Active</button>
+              <button type="submit" name="status" value="completed" class="filter-tab {% if status == 'completed' %}active{% endif %}">Done</button>
+            </div>
+          </div>
+
+          <!-- Priority -->
+          <div class="filter-group">
+            <label class="filter-label">Priority</label>
+            <select name="priority" class="filter-select" onchange="this.form.submit()">
+              <option value="all" {% if priority_filter == 'all' %}selected{% endif %}>All</option>
+              <option value="high" {% if priority_filter == 'high' %}selected{% endif %}>🔴 High</option>
+              <option value="medium" {% if priority_filter == 'medium' %}selected{% endif %}>🟡 Medium</option>
+              <option value="low" {% if priority_filter == 'low' %}selected{% endif %}>🟢 Low</option>
+            </select>
+          </div>
+
+          <!-- Category -->
+          <div class="filter-group">
+            <label class="filter-label">Category</label>
+            <select name="category" class="filter-select" onchange="this.form.submit()">
+              <option value="all" {% if category_filter == 'all' %}selected{% endif %}>All</option>
+              {% for cat in categories %}
+              <option value="{{ cat }}" {% if category_filter == cat %}selected{% endif %}>{{ cat }}</option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <!-- Sort -->
+          <div class="filter-group">
+            <label class="filter-label">Sort by</label>
+            <select name="sort" class="filter-select" onchange="this.form.submit()">
+              <option value="created_at" {% if sort_by == 'created_at' %}selected{% endif %}>Date Created</option>
+              <option value="due_date" {% if sort_by == 'due_date' %}selected{% endif %}>Due Date</option>
+              <option value="priority" {% if sort_by == 'priority' %}selected{% endif %}>Priority</option>
+            </select>
+          </div>
+
+          <!-- Hidden inputs to preserve other filter values -->
+          <input type="hidden" name="search" value="{{ search }}" />
+        </div>
+      </form>
+
+      {% if todos %}
+      <div class="results-row">
+        <span class="results-count">{{ todos|length }} task{{ 's' if todos|length != 1 }}</span>
+        {% if stats.completed > 0 %}
+        <button class="btn-link btn-link--danger" onclick="clearCompleted()">Clear completed</button>
+        {% endif %}
+      </div>
+      {% endif %}
+    </section>
+
+    <!-- Todo List -->
+    <section class="todo-list-section" id="todoListSection">
+      {% if todos %}
+        <div class="todo-list" id="todoList">
+          {% for todo in todos %}
+          <div class="todo-card {% if todo.completed %}todo-card--completed{% endif %} priority-{{ todo.priority }}"
+               id="todo-{{ todo.id }}"
+               data-id="{{ todo.id }}">
+
+            <div class="todo-check-area">
+              <button class="check-btn {% if todo.completed %}check-btn--done{% endif %}"
+                      onclick="toggleTodo({{ todo.id }})"
+                      title="{{ 'Mark incomplete' if todo.completed else 'Mark complete' }}"
+                      id="check-{{ todo.id }}">
+                {% if todo.completed %}✓{% endif %}
+              </button>
+            </div>
+
+            <div class="todo-body">
+              <div class="todo-header">
+                <h3 class="todo-title" id="title-{{ todo.id }}">{{ todo.title }}</h3>
+                <div class="todo-badges">
+                  <span class="badge badge--priority badge--{{ todo.priority }}">{{ todo.priority }}</span>
+                  <span class="badge badge--category">{{ todo.category }}</span>
+                </div>
+              </div>
+
+              {% if todo.description %}
+              <p class="todo-desc" id="desc-{{ todo.id }}">{{ todo.description }}</p>
+              {% endif %}
+
+              <div class="todo-meta">
+                {% if todo.due_date %}
+                  {% set is_overdue = not todo.completed and todo.due_date < today %}
+                  <span class="meta-tag {% if is_overdue %}meta-tag--overdue{% endif %}">
+                    📅 {{ todo.due_date.strftime('%b %d, %Y') }}{% if is_overdue %} · Overdue{% endif %}
+                  </span>
+                {% endif %}
+                <span class="meta-tag meta-tag--subtle">Added {{ todo.created_at.strftime('%b %d') }}</span>
+              </div>
+            </div>
+
+            <div class="todo-actions">
+              <button class="icon-btn" onclick="openEditModal({{ todo.to_dict()|tojson }})" title="Edit">
+                ✏️
+              </button>
+              <button class="icon-btn icon-btn--danger" onclick="deleteTodo({{ todo.id }})" title="Delete">
+                🗑️
+              </button>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="empty-state">
+          <div class="empty-icon">{{ '🔍' if search else '✦' }}</div>
+          <h2 class="empty-title">{{ 'No tasks found' if search else 'All clear!' }}</h2>
+          <p class="empty-subtitle">
+            {% if search %}
+              Try a different search term or <a href="/">view all tasks</a>.
+            {% else %}
+              Create your first task and start being productive.
+            {% endif %}
+          </p>
+          {% if not search %}
+          <button class="btn btn--primary" onclick="openModal()">+ New Task</button>
+          {% endif %}
+        </div>
+      {% endif %}
+    </section>
+  </main>
+
+  <!-- ===== MODAL ===== -->
+  <div class="modal-overlay" id="modalOverlay" onclick="closeModalOnOverlay(event)">
+    <div class="modal" id="modal" role="dialog" aria-labelledby="modalTitle" aria-modal="true">
+      <div class="modal-header">
+        <h2 class="modal-title" id="modalTitle">New Task</h2>
+        <button class="modal-close" onclick="closeModal()" aria-label="Close">✕</button>
+      </div>
+
+      <form class="modal-form" id="todoForm" onsubmit="submitForm(event)">
+        <input type="hidden" id="editingId" value="" />
+
+        <div class="form-group">
+          <label class="form-label" for="inputTitle">Title <span class="required">*</span></label>
+          <input type="text" id="inputTitle" class="form-input" placeholder="What needs to be done?" maxlength="200" required />
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="inputDesc">Description</label>
+          <textarea id="inputDesc" class="form-textarea" placeholder="Add more details..." rows="3"></textarea>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label" for="inputPriority">Priority</label>
+            <select id="inputPriority" class="form-select">
+              <option value="low">🟢 Low</option>
+              <option value="medium" selected>🟡 Medium</option>
+              <option value="high">🔴 High</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="inputCategory">Category</label>
+            <input type="text" id="inputCategory" class="form-input" placeholder="e.g. Work, Personal" value="General" maxlength="100" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="inputDueDate">Due Date</label>
+          <input type="date" id="inputDueDate" class="form-input form-input--date" />
+        </div>
+
+        <div class="form-actions">
+          <button type="button" class="btn btn--ghost" onclick="closeModal()">Cancel</button>
+          <button type="submit" class="btn btn--primary" id="submitBtn">Create Task</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===== TOAST ===== -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>
